@@ -365,7 +365,8 @@ table.plain{border-collapse:collapse;width:100%}
 .rmv .settings{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:flex-end;padding:10px 14px;background:var(--strip);border-bottom:1px solid var(--frame)}
 .rmv .field{display:flex;flex-direction:column;gap:3px} .rmv .field label{font:500 10px var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .rmv .field input,.rmv .field select{height:30px;border:1px solid var(--hair2);padding:0 8px;background:#fff;border-radius:0;font:inherit}
-.rmv .field input[type=number]{width:90px} .rmcnt{display:flex;gap:4px} .rmcnt input:last-child{width:130px!important}
+.rmv .field input[type=number]{width:90px} .rmtrk{font-size:12px;color:#5d6b7d;white-space:nowrap}
+.rmcnt{display:flex;gap:4px} .rmcnt input:last-child{width:130px!important}
 .rmv .seg{display:inline-flex;border:1px solid var(--hair2);background:#fff;margin-left:auto} .rmv .seg button{border:0;background:#fff;padding:6px 12px;font:600 12.5px var(--fb);cursor:pointer}
 .rmv .seg button+button{border-left:1px solid var(--hair2)} .rmv .seg button[aria-pressed="true"]{background:var(--head);color:#fff}
 table.rmpe,table.rmteam{border-collapse:collapse;width:100%}
@@ -1018,7 +1019,8 @@ function rmTrackerAssets(){ const hpd = +(S.project?.settings?.hours_per_day) ||
   return (S.tree || []).filter(r => !r._del && r.level === "Asset").map(a => {
     const st = S.tree.filter(x => x.parent_id === a.id && !x._del);
     const stages = st.length ? st.map(x => ({ name: String(x.title || "Stage"), days: r2((+x.estimate_h || 0) / hpd) })) : [{ name: String(a.title || "Asset"), days: r2((+a.estimate_h || 0) / hpd) }];
-    return { src: a.id, name: String(a.title || "Asset"), stages }; }); }
+    const g = S.row?.[a.parent_id] || S.tree.find(x => x.id === a.parent_id);
+    return { src: a.id, name: String(a.title || "Asset"), stages, total: r2((st.length ? st.reduce((u, x) => u + (+x.estimate_h || 0), 0) : +a.estimate_h || 0) / hpd), group: g ? String(g.title || "") : "" }; }); }
 /* mode "asset": one part, an asset = the sum of its stages (one person does it start to end); mode "stages": the n-th stage of every asset is part n, each waits for the previous one.
    With `old` (Update from tracker) the plan keeps its start, team, limits, pins and people; only assets and their days follow the tracker. */
 function rmTrackerPlan(mode, old){ const T = rmTrackerAssets(); const D = old ? JSON.parse(JSON.stringify(old)) : Object.assign(RM.defaults(), { start: rmNextMonday() });
@@ -1027,8 +1029,9 @@ function rmTrackerPlan(mode, old){ const T = rmTrackerAssets(); const D = old ? 
     parts = Array.from({ length: n }, (_, i) => { const cnt = {}; for (const t of T) { const x = t.stages[i]; if (x) cnt[x.name] = (cnt[x.name] || 0) + 1; }
       const name = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0]?.[0] || "Stage " + (i + 1), id = "s" + (i + 1);
       const was = old ? (D.parts || []).find(p => p.id === id) : null; return was ? { ...was } : { id, name, days: 0, deps: i ? [{ on: "s" + i, at: 100 }] : [] }; });
-  } else { const was = old ? (D.parts || []).find(p => p.id === "asset") : null; parts = [was ? { ...was } : { id: "asset", name: "Asset", days: 0, deps: [] }]; }
-  const daysOf = (t, i) => mode === "stages" ? (t.stages[i]?.days || 0) : Math.round(t.stages.reduce((u, x) => u + x.days, 0) * 100) / 100;
+  } else { const was = old ? (D.parts || []).find(p => p.id === "asset") : null; const gs = [...new Set(T.map(t => t.group).filter(Boolean))];
+    parts = [was ? { ...was } : { id: "asset", name: gs.length === 1 ? gs[0] : "All assets", days: 0, deps: [] }]; }
+  const daysOf = (t, i) => mode === "stages" ? (t.stages[i]?.days || 0) : t.total;
   const prev = Object.fromEntries((old?.assets || []).filter(a => a.src).map(a => [a.src, a]));
   D.assets = T.map(t => { const a = prev[t.src] ? { ...prev[t.src] } : { id: "t" + uid().replace(/-/g, "").slice(0, 10), pin: {}, days: {} };
     a.src = t.src; a.name = t.name; a.days = {}; parts.forEach((p, i) => { a.days[p.id] = daysOf(t, i); }); return a; });
@@ -1190,14 +1193,16 @@ function rmDataPanel(plan, D, C, full){ const tab = RMV.tab; const Sx = C.S; con
     <div class="field"><label>Deadline</label><input type="date" data-rmf="deadline" value="${esc(D.deadline || "")}"></div>
     <div class="field"><label>Contract, person-days</label><input type="number" min="0" step="1" data-rmf="contract" value="${D.contract ?? ""}" placeholder="—"></div>
     <div class="field" title="${esc(RM_RISK_TIP)}"><label>Project risk, %</label><input type="number" min="0" max="300" step="5" data-rmf="risk" value="${D.risk ?? ""}" placeholder="0"></div>
-    <div class="field"><label>Assets</label><span class="rmcnt"><input type="number" min="0" max="500" step="1" data-rmf="count" value="${(D.assets || []).length}"><input data-rmf="prefix" value="${esc(D.prefix || "Character")}" title="Name for new assets"></span></div>
+    <div class="field"><label>Assets</label>${D.source?.kind === "tracker" ? `<span class="rmtrk" style="line-height:30px" title="The assets come from the tracker: add or remove them there, then ↻ Update from tracker">${(D.assets || []).length} from the tracker</span>` : `<span class="rmcnt"><input type="number" min="0" max="500" step="1" data-rmf="count" value="${(D.assets || []).length}"><input data-rmf="prefix" value="${esc(D.prefix || "Character")}" title="Name for new assets"></span>`}</div>
     ${tab === "team" ? `<div class="field" title="How Fit team counts people: 1 — full-time people only; ½ — the last person on a part may work 4 h a day"><label>People step</label><span class="seg rmstepseg"><button data-rmstep="1" aria-pressed="${+D.step !== 0.5}">1</button><button data-rmstep="0.5" aria-pressed="${+D.step === 0.5}">½</button></span></div>` : ""}
     <button class="btn rmdelbtn" data-act="rm-texport" title="Export this table (${tab === "pipeline" ? "Parts & dependencies" : (RMV.teamBy || "part") === "person" ? "Team by person" : "Team by part"}): Excel or CSV">Export table ▾</button>
     <button class="btn danger rmdelbtn" data-act="rm-del" title="Delete this plan (to the draft, Ctrl+Z brings it back)">Delete plan</button><div class="seg rmtabsw"><button data-rmtab="pipeline" aria-pressed="${tab === "pipeline"}">Parts & dependencies</button><button data-rmtab="team" aria-pressed="${tab === "team"}">Team by month</button></div></div>`;
   if (tab === "pipeline") return `<section class="rmdata ${full ? "full" : ""}">${head}<table class="editor rmpe"><thead><tr><th></th><th>Production part</th><th>Days per asset</th><th title="${esc(RM_RISK_TIP)}">Risk, days<small>per asset · empty = project risk</small></th><th>Starts after</th><th title="When the part it waits for is done to this share: 100 % = finished, 50 % = half done, 0 % = together">at, %</th><th>Also after</th><th>at, %</th><th title="How long an asset may wait for an artist already on the project before a new one is brought in: half of the days of the part it waits for, at least 5">Waits for<small>a free artist</small></th><th title="The whole part starts not before this date (also: drag the part in By person)">Starts<small>not before</small></th><th></th></tr></thead><tbody>
     ${parts.map((p, i) => { const d0 = p.deps?.[0] || {}, d1 = p.deps?.[1] || {}; const opts = cur => `<option value="">—</option>${parts.filter(x => x.id !== p.id).map(x => `<option value="${x.id}" ${x.id === cur ? "selected" : ""}>${esc(x.name)}</option>`).join("")}`;
       const at = (d, k) => `<span class="rmlag"><input type="number" min="0" max="100" step="5" data-rmdep="${p.id}|${k}|at" value="${RM.at(d)}" title="100 % = when it is finished · 50 % = when half is done (and it cannot end before it) · 0 % = together">%</span>`;
-      return `<tr><td><button class="rmdotb" data-rmcolor="${p.id}" title="Click to pick the colour of ${esc(p.name)}"><i class="rmdot" style="background:${rmPal(i).solid}"></i></button></td><td><input class="in name" data-rmpart="${p.id}|name" value="${esc(p.name)}"></td><td><input class="in num" type="number" min="0" step="0.25" data-rmpart="${p.id}|days" value="${p.days}"></td>
+      return `<tr><td><button class="rmdotb" data-rmcolor="${p.id}" title="Click to pick the colour of ${esc(p.name)}"><i class="rmdot" style="background:${rmPal(i).solid}"></i></button></td><td><input class="in name" data-rmpart="${p.id}|name" value="${esc(p.name)}"></td><td>${D.source?.kind === "tracker" ? (() => { const v = (D.assets || []).map(a => RM.work(a, p)).filter(x => x > 0); const lo = v.length ? Math.min(...v) : 0, hi = v.length ? Math.max(...v) : 0;
+          return `<span class="rmtrk" title="Every asset has its own days, taken from the tracker (${v.length} assets, ${rmDays(Math.round(v.reduce((t, x) => t + x, 0) * 100) / 100)} d in all). Change them in the tracker, then ↻ Update from tracker">${lo === hi ? rmDays(lo) : rmDays(lo) + "–" + rmDays(hi)} d · own per asset</span>`; })()
+          : `<input class="in num" type="number" min="0" step="0.25" data-rmpart="${p.id}|days" value="${p.days}">`}</td>
         <td title="${esc(RM_RISK_TIP)}"><input class="in num ${+p.riskDays > 0 ? "" : "carry"}" type="number" min="0" step="0.25" data-rmpart="${p.id}|risk" value="${+p.riskDays > 0 ? p.riskDays : ""}" placeholder="${rmDays(Math.round(RM.riskDays({ ...D }, { ...p, riskDays: 0 }) * 100) / 100)}"></td>
         <td><select data-rmdep="${p.id}|0|on">${opts(d0.on)}</select></td><td>${d0.on ? at(d0, 0) : ""}</td>
         <td><select data-rmdep="${p.id}|1|on">${opts(d1.on)}</select></td><td>${d1.on ? at(d1, 1) : ""}</td>
