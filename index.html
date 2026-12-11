@@ -532,6 +532,10 @@ table.rmteam td.rmtot,table.rmteam td.rmest{z-index:2}
 .rmz{gap:4px!important} .rmzb{width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--frame);border-radius:5px;background:#fff;color:var(--title);font:600 14px var(--fm);line-height:1;cursor:pointer;transition:background .12s,border-color .12s} .rmzb:hover:not(:disabled){background:#e6f0fa;border-color:#9db0c9} .rmzb:disabled{opacity:.35;cursor:default}
 .rmztrack{position:relative;width:96px;height:22px;cursor:pointer;margin:0 4px} .rmztrack::before{content:"";position:absolute;left:0;right:0;top:10px;height:3px;border-radius:2px;background:#d5dfeb} .rmztrack>b{position:absolute;left:0;top:10px;height:3px;border-radius:2px;background:var(--accent)} .rmztrack>i{position:absolute;top:4px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:#fff;border:2px solid var(--accent);box-shadow:0 1px 3px rgba(12,26,41,.25);transition:transform .12s} .rmztrack:hover>i{transform:scale(1.12)}
 body.rmzooming,body.rmzooming *{cursor:grabbing!important;user-select:none} body.rmzooming .rmztrack>i{transform:scale(1.2)}
+.apm .aphint{font-size:13px;color:#5d6b7d;margin:0 0 12px;line-height:1.45}.apm .aphint.sm{font-size:12px;margin:12px 0 0}
+.apm .apr{display:flex;align-items:center;gap:10px;cursor:pointer}.apm .apr input[type=checkbox]{width:16px;height:16px;margin:0 5px}.apm .apn{flex:1;display:flex;flex-direction:column}.apm .apn small{font-size:11px;color:#7b879a}
+.apm .apr input[type=date]{width:150px;height:28px;border:1px solid var(--frame);border-radius:3px;padding:0 6px;font:inherit;font-size:13px}
+.apm .apscope{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--frame)}.apm .apscope label{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}.apm .apscope small{color:#7b879a;margin-left:auto}
 </style>
 </head>
 <body>
@@ -2451,6 +2455,50 @@ function planPayload(ops){ return ops.map(o => o.t === "cell" ? { t:"cell", reco
 function commitPlanOps(ops, summary){ if (!ops.length) return render();
   draftPush(); const ids = new Set(ops.map(o => o.record)); S.draft.ops = S.draft.ops.filter(o => !((o.t === "seg" || o.t === "unplan") && ids.has(o.record))).concat(ops); saveDraft(); rebuild(); render(); toast(summary + " — in the draft, press Apply to save"); }
 const segVersion = id => S.segAll[id]?.version ?? null;
+/* Auto-assign & plan: the PM picks people from People and when each of them starts; every asset goes to one person whole
+   (its stages one after another), assets in tracker order (priority first), each next asset to whoever frees up first —
+   so everyone finishes at about the same time. Everything lands in the draft: realizers, leads and the bars. */
+function apUnitOf(r){ let x = r; while (x) { if (x.level === "Asset") return x; x = S.row[x.parent_id]; } return r; }
+function apStarted(r){ if (+r.spent_h > 0) return true; const st = byRole("status"), v = st && r.data?.[st.id]; return !!v && !["Briefs In Progress", "Pending", "Ready to Start"].includes(v); }
+function apUnits(scope){ const open = S.tree.filter(r => r.is_leaf && !r._del && !isDone(r) && +r.estimate_h > 0); const by = new Map();
+  for (const r of open) { const u = apUnitOf(r); if (!by.has(u.id)) by.set(u.id, { u, leaves: [] }); by.get(u.id).leaves.push(r); }
+  const units = [...by.values()].filter(x => scope === "all" ? !x.leaves.some(apStarted) : x.leaves.every(l => !asgOf(l)));
+  const pf = byRole("priority"), opts = pf?.config?.options || []; const pri = x => { const vals = [x.u, ...x.leaves].map(r => pf && r.data?.[pf.id]).filter(Boolean).map(v => opts.indexOf(v)).filter(i => i >= 0); return vals.length ? Math.min(...vals) : opts.length; };
+  const ord = new Map(S.tree.map((r, i) => [r.id, i])); return units.map(x => ({ ...x, pri: pri(x), hours: x.leaves.reduce((t, l) => t + (+l.estimate_h || 0), 0), o: ord.get(x.u.id) })).sort((a, b) => a.pri - b.pri || a.o - b.o); }
+function apRun(people, scope){ const step = S.step, up = h => Math.ceil((h - 1e-9) / step) * step; const units = apUnits(scope);
+  if (!units.length) return toast(scope === "all" ? "Nothing to plan: every open asset is already in progress" : "Nothing to plan: every open asset has a realizer", true);
+  const inScope = new Set(units.flatMap(x => x.leaves.map(l => l.id))); const free = {}, placed = {};
+  for (const p of people) free[p.id] = whOfDate(Date.parse(p.start + "T00:00:00Z"));
+  for (const [id, g] of Object.entries(S.segEff)) { const r = S.row[id]; if (!r || inScope.has(id)) continue; placed[id] = g; if (g.assignee && free[g.assignee] != null && !isDone(r)) free[g.assignee] = Math.max(free[g.assignee], g.end); }
+  const af = byRole("assignee"), lf = byRole("lead"); const cells = [], segs = [];
+  for (const x of units) { const who = people.slice().sort((a, b) => free[a.id] - free[b.id])[0].id; let t = free[who];
+    for (const l of x.leaves) { let st = t; for (const d of S.depsOf[l.id] || []) if (placed[d]) st = Math.max(st, placed[d].end + (S.gapOf[d]?.hours || 0));
+      st = up(st); const h = +l.estimate_h, en = st + h; placed[l.id] = { start: st, end: en }; t = en;
+      segs.push({ t:"seg", record:l.id, start:st, end:en, hours:h, assignee:who, version: segVersion(l.id) });
+      if (af) cells.push({ r: l, f: af, v: who }); if (lf && leadOf(who)) cells.push({ r: l, f: lf, v: leadOf(who) }); }
+    free[who] = t; }
+  draftPush(); const ids = new Set(segs.map(o => o.record)); S.draft.ops = S.draft.ops.filter(o => !((o.t === "seg" || o.t === "unplan") && ids.has(o.record)));
+  const cops = cellOps(cells); S.draft.ops.push(...cops, ...segs); saveDraft(); rebuild(); render();
+  const endAll = Math.max(...people.map(p => free[p.id])); const per = people.map(p => `${p.name} ${units.filter(x => segs.find(o => o.record === x.leaves[0].id)?.assignee === p.id).length}`).join(" · ");
+  toast(`${units.length} assets planned for ${people.length} ${people.length > 1 ? "people" : "person"} (${per}) · the last one ends ${fmtWh(endAll, true)} — in the draft, press Apply to save`); }
+function openAutoAssign(){ closeMenu(); closeModal(); const ms = (S.members || []).filter(m => !m.removed_at && ["artist", "lead"].includes(m.access_role));
+  if (!ms.length) { toast("No people in this project yet: add them in Project → People…", true); return openPeople(); }
+  const today = new Date(); const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const v = document.createElement("div"); v.className = "veil"; document.body.appendChild(v);
+  const info = sc => { const u = apUnits(sc); return `${u.length} asset${u.length === 1 ? "" : "s"} · ${numU(u.reduce((t, x) => t + x.hours, 0))} ${UNITS()}`; };
+  v.innerHTML = `<form class="modal apm" style="width:560px"><div class="mhead"><span class="t">Auto-assign & plan</span><span class="sp"></span><button type="button" class="ib" data-x="cancel">✕</button></div>
+    <div class="mbody"><div class="aphint">Every asset goes to one person, its stages one after another. The next asset goes to whoever frees up first, so everyone finishes at about the same time.</div>
+      <div class="ohead"><span style="width:26px"></span><span style="flex:1">Who works</span><span style="width:150px">Starts</span></div>
+      ${ms.map(m => `<label class="orow apr"><input type="checkbox" name="p" value="${m.id}" ${m.access_role === "artist" ? "checked" : ""}><span class="apn">${esc(m.display_name)}<small>${esc(m.access_role)}</small></span><input type="date" name="d_${m.id}" value="${iso}"></label>`).join("")}
+      <div class="apscope"><label><input type="radio" name="scope" value="free" checked> Assets with no realizer <small data-n="free">${info("free")}</small></label>
+        <label><input type="radio" name="scope" value="all"> Everything not started yet — assign again <small data-n="all">${info("all")}</small></label></div>
+      <div class="aphint sm">Assets already in progress or done stay as they are. Nothing is saved until you press Apply.</div></div>
+    <div class="mfoot"><button type="button" class="tbtn" data-x="cancel">Cancel</button><button class="tbtn pri" type="submit">Assign & plan</button></div></form>`;
+  const fm = v.querySelector("form");
+  fm.addEventListener("submit", e => { e.preventDefault(); const people = [...fm.querySelectorAll('input[name="p"]:checked')].map(c => ({ id: c.value, name: memberName(c.value), start: fm.elements["d_" + c.value].value || iso }));
+    if (!people.length) return toast("Pick at least one person", true); const scope = fm.elements.scope.value; closeModal(); apRun(people, scope); });
+  v.addEventListener("click", e => { if (e.target === v || e.target.dataset.x === "cancel") closeModal(); });
+  v.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Escape") closeModal(); }); }
 function autoplan(all){ const now = todayWh(), step = S.step; const up = h => Math.ceil((h - 1e-9) / step) * step;
   const todo = S.tree.filter(r => r.is_leaf && !isDone(r) && +r.estimate_h > 0 && (all || !S.segEff[r.id])); if (!todo.length) return toast(all ? "No open work to plan" : "Everything open is already on the plan");
   const inTodo = new Set(todo.map(r => r.id)); const placed = {}, free = {};
@@ -2559,7 +2607,7 @@ function mainMenu(name, x, y){ const r = S.row[S.sel?.r]; const f = S.sel && col
       { head:"Table font" }, ...FONTS.map(f => ({ label:f[0], hint: VIEW.font === f[0] ? "✓" : "", run: () => { VIEW.font = f[0]; applyView(true); render(); } })),
       { label:"Reset text size and zoom", disabled: VIEW.fs === 13 && VIEW.zoom === 100, run: () => { VIEW.fs = 13; VIEW.zoom = 100; applyView(true); render(); } }, "-",
       ...SHEETS.map(([k, n]) => ({ label: "Sheet: " + n, hint: S.sheet === k ? "✓" : "", run: go(k) }))],
-    plan: [{ label:"Place unplanned work after what is planned", run: () => autoplan(false) }, { label:"Replan all open work from today", run: () => autoplan(true) }, "-",
+    plan: [{ label:"Auto-assign & plan…", hint:"split the assets between people", run: () => openAutoAssign() }, "-", { label:"Place unplanned work after what is planned", run: () => autoplan(false) }, { label:"Replan all open work from today", run: () => autoplan(true) }, "-",
       { label:"Remove everything from the plan", danger:true, disabled: !Object.keys(S.segEff).length, run: () => commitPlanOps(Object.keys(S.segEff).map(id => ({ t:"unplan", record:id, version: segVersion(id) })), "Plan cleared") }, "-", { head:"Step on the Gantt" },
       ...STEPS.map(([h, n]) => ({ label:n, hint: S.step === h ? "✓" : "", run: () => setStep(h) })), "-", { label:"Open the Gantt", run: go("gantt") }, { label:"Open the Workload", run: go("workload") }],
     project: [{ label:"People…", hint:"realizers and their leads", run: openPeople }, { label:"Time spent", hint: spentLog() ? "from the work log ✓" : "a typed number ✓", run: () => pushOps([{ t:"pset", key:"spent_mode", value: spentLog() ? "number" : "log" }], spentLog() ? "Time spent: a typed number — in the draft" : "Time spent: from the work log — in the draft") }, "-", { label:"Status workflow…", run: () => openSettings(byRole("status")?.id) }, ...S.fields.filter(x => x.type === "select" && x.role !== "status").map(x => ({ label: x.name + " options…", run: () => openSettings(x.id) })), "-", { label:"Structure…", hint:"levels, milestones, batches", run: openStructure }, "-",
@@ -2673,7 +2721,7 @@ $app.addEventListener("click", async e => {
     if (a === "apply") return applyDraft();
     if (a === "discard") return discardDraft();
     if (a === "changes") return toggleChanges();
-    if (a === "autoplan") { const box = b.getBoundingClientRect(); return openMenu(box.left, box.bottom + 2, [{ head:"Step: " + STEPS.find(x => x[0] === S.step)[1] }, { label:"Place unplanned work after what is planned", run: () => autoplan(false) }, { label:"Replan all open work from today", run: () => autoplan(true) },
+    if (a === "autoplan") { const box = b.getBoundingClientRect(); return openMenu(box.left, box.bottom + 2, [{ head:"Step: " + STEPS.find(x => x[0] === S.step)[1] }, { label:"Auto-assign & plan…", hint:"split the assets between people", run: () => openAutoAssign() }, "-", { label:"Place unplanned work after what is planned", run: () => autoplan(false) }, { label:"Replan all open work from today", run: () => autoplan(true) },
       "-", { label:"Remove everything from the plan", danger:true, run: () => commitPlanOps(Object.keys(S.segEff).map(id => ({ t:"unplan", record:id, version: segVersion(id) })), "Plan cleared") }]); }
     if (a === "cols") { const box = b.getBoundingClientRect(); return openColumns(box.right - 250, box.bottom + 2); }
     if (a === "structure") return openStructure();
