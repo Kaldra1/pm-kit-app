@@ -1013,6 +1013,45 @@ function rmEdit(fn, msg){ const p = rmCur(); if (!p) return; const d = JSON.pars
 function rmNew(copyOf){ const id = uid(); const base = copyOf ? JSON.parse(JSON.stringify(copyOf.data)) : Object.assign(RM.defaults(), { start: rmNextMonday() });
   const name = copyOf ? copyOf.name + " · copy" : "Plan A"; draftPush(); S.draft.ops.push({ t:"rmap", add:true, id, name, data: base }); S.rmCur = id; saveDraft(); rebuild(); render(); toast(`${name} created — in the draft`); }
 
+/* plans built from the tracker: assets = the tracker's assets, days = estimate hours / hours per day */
+function rmTrackerAssets(){ const hpd = +(S.project?.settings?.hours_per_day) || 8; const r2 = x => Math.round(x * 100) / 100;
+  return (S.tree || []).filter(r => !r._del && r.level === "Asset").map(a => {
+    const st = S.tree.filter(x => x.parent_id === a.id && !x._del);
+    const stages = st.length ? st.map(x => ({ name: String(x.title || "Stage"), days: r2((+x.estimate_h || 0) / hpd) })) : [{ name: String(a.title || "Asset"), days: r2((+a.estimate_h || 0) / hpd) }];
+    return { src: a.id, name: String(a.title || "Asset"), stages }; }); }
+/* mode "asset": one part, an asset = the sum of its stages (one person does it start to end); mode "stages": the n-th stage of every asset is part n, each waits for the previous one.
+   With `old` (Update from tracker) the plan keeps its start, team, limits, pins and people; only assets and their days follow the tracker. */
+function rmTrackerPlan(mode, old){ const T = rmTrackerAssets(); const D = old ? JSON.parse(JSON.stringify(old)) : Object.assign(RM.defaults(), { start: rmNextMonday() });
+  let parts;
+  if (mode === "stages") { const n = Math.max(1, ...T.map(t => t.stages.length));
+    parts = Array.from({ length: n }, (_, i) => { const cnt = {}; for (const t of T) { const x = t.stages[i]; if (x) cnt[x.name] = (cnt[x.name] || 0) + 1; }
+      const name = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0]?.[0] || "Stage " + (i + 1), id = "s" + (i + 1);
+      const was = old ? (D.parts || []).find(p => p.id === id) : null; return was ? { ...was } : { id, name, days: 0, deps: i ? [{ on: "s" + i, at: 100 }] : [] }; });
+  } else { const was = old ? (D.parts || []).find(p => p.id === "asset") : null; parts = [was ? { ...was } : { id: "asset", name: "Asset", days: 0, deps: [] }]; }
+  const daysOf = (t, i) => mode === "stages" ? (t.stages[i]?.days || 0) : Math.round(t.stages.reduce((u, x) => u + x.days, 0) * 100) / 100;
+  const prev = Object.fromEntries((old?.assets || []).filter(a => a.src).map(a => [a.src, a]));
+  D.assets = T.map(t => { const a = prev[t.src] ? { ...prev[t.src] } : { id: "t" + uid().replace(/-/g, "").slice(0, 10), pin: {}, days: {} };
+    a.src = t.src; a.name = t.name; a.days = {}; parts.forEach((p, i) => { a.days[p.id] = daysOf(t, i); }); return a; });
+  /* the part's own days = the smallest asset; every other asset keeps its own number */
+  for (const p of parts) { const v = D.assets.map(a => a.days[p.id]).filter(x => x > 0); p.days = v.length ? Math.min(...v) : 0; for (const a of D.assets) if (p.days > 0 && a.days[p.id] === p.days) delete a.days[p.id]; }
+  if (!old) { const n = (S.members || []).filter(m => m.access_role !== "lead").length || 1; D.team = Object.fromEntries(parts.map(p => [p.id, [n]])); D.max = {}; }
+  else { D.team = D.team || {}; for (const p of parts) if (!D.team[p.id]) D.team[p.id] = [1]; }
+  D.parts = parts; D.source = { kind: "tracker", mode }; return D; }
+function rmNewMenu(){ const b = document.querySelector('[data-act="rm-new"]')?.getBoundingClientRect(); const has = (S.tree || []).some(r => !r._del && r.level === "Asset");
+  openMenu(b ? b.left : 200, b ? b.bottom + 4 : 200, [{ head: "New plan" },
+    { label: "From the tracker · one part per asset", hint: "one person does an asset from the first stage to the last", disabled: !has, run: () => rmNewFrom("asset") },
+    { label: "From the tracker · stages as parts", hint: "every stage can go to a different person", disabled: !has, run: () => rmNewFrom("stages") },
+    "-", { label: "Empty plan", run: () => rmNewFrom("empty") }, { label: "Demo example", hint: "26 characters, concept → VFX", run: () => rmNew() }]); }
+function rmNewFrom(kind){ const id = uid(); const data = kind === "empty"
+    ? Object.assign(RM.defaults(), { start: rmNextMonday(), parts: [{ id: "p1", name: "Part 1", days: 1, deps: [] }], team: { p1: [1] }, max: {}, assets: [] })
+    : rmTrackerPlan(kind);
+  const used = new Set(rmList().map(x => x.name)); let k = 0; while (used.has("Plan " + String.fromCharCode(65 + k)) && k < 25) k++; const name = "Plan " + String.fromCharCode(65 + k);
+  draftPush(); S.draft.ops.push({ t:"rmap", add:true, id, name, data }); S.rmCur = id; saveDraft(); rebuild(); render();
+  toast(kind === "empty" ? `${name}: an empty plan — in the draft` : `${name}: ${data.assets.length} assets from the tracker — in the draft`); }
+function rmSync(plan){ const src = plan.data.source; if (!src || src.kind !== "tracker") { toast("This plan was not made from the tracker", true); return; }
+  const before = (plan.data.assets || []).length; const d = rmTrackerPlan(src.mode, plan.data);
+  rmPush(plan, { data: d }, `Updated from the tracker: ${d.assets.length} assets (was ${before})`); }
+
 const RMV = { zoom: 60, open: {}, data: true, gantt: true, tab: "pipeline", by: "asset", pshut: {} };
 const RMC = { key: null, v: null };
 const RM_RISK_TIP = "Risks — a buffer on top of the days, for auto-planning only.\nEach part uses its own risk in days per asset; where a part has none (empty or 0), the project risk in % of the part's days is used; if that is empty too — no buffer.\nThe buffer counts only while Include risks is on. Bars placed or sized by hand keep what you set: hand-made changes win over the planner.";
@@ -1126,7 +1165,7 @@ function sheetRoadmap(){
   const stat = (k, v, cls = "", tip = "") => `<div class="stat" ${tip ? `title="${esc(tip)}"` : ""}><span>${k}</span><b class="${cls}">${v}</b></div>`;
   const plans = rmList(); const peak = Sx.parts.reduce((t, p) => t + C.people[p.id], 0);
   return `<div class="main rmv ${RMV.by === "person" ? "byperson" : "byasset"}" style="--rcw:${cw}px;--rgrid:${wkGrid.replace(/"/g, "&quot;")}"><div class="rmprinthead" data-t="${document.body?.classList.contains("rmprinttab") ? esc(rmTableName()) : ""}"><b>${esc(plan.name)}</b> · ${esc(S.project?.name || "")} · ${D.mode === "team" ? "Fit team" : "Fit timeline"}${D.withRisk ? " · risks included" : ""} · PM-Kit, ${rmFmt(Date.now())}</div>
-    <div class="rmtop"><div class="rmdraft">${draftBar()}</div><span class="rmsep"></span><div class="rmtabs">${plans.map(x => `<button class="rmsc ${x.id === plan.id ? "on" : ""}" data-rmpick="${x.id}" title="Double-click to rename">${esc(x.name)}${x._new ? " •" : ""}</button>`).join("")}<button class="rmsc add" data-act="rm-copy" title="A new plan from this one — to compare variants">＋ Copy plan</button></div>
+    <div class="rmtop"><div class="rmdraft">${draftBar()}</div><span class="rmsep"></span><div class="rmtabs">${plans.map(x => `<button class="rmsc ${x.id === plan.id ? "on" : ""}" data-rmpick="${x.id}" title="Double-click to rename">${esc(x.name)}${x._new ? " •" : ""}</button>`).join("")}<button class="rmsc add" data-act="rm-copy" title="A new plan from this one — to compare variants">＋ Copy plan</button>${D.source?.kind === "tracker" ? `<button class="rmsc add" data-act="rm-sync" title="Take assets and days from the tracker again. The start, team, limits and bars placed by hand stay as they are">↻ Update from tracker</button>` : ""}</div>
       <span class="sp"></span>
       <div class="seg rmseg2" title="What the plan answers"><button data-rmmode="timeline" aria-pressed="${!C.team}" title="The team is given (Team by month) — when do we finish?">Fit timeline</button><button data-rmmode="team" aria-pressed="${C.team}" title="The deadline is given — the fewest people to make it, inside your limits">Fit team</button></div>
       <label class="rmchk" title="${esc(RM_RISK_TIP)}"><input type="checkbox" data-rmrisk ${D.withRisk ? "checked" : ""}> Include risks</label>
@@ -1399,9 +1438,10 @@ function rmClick(t, ev){ const a = t.closest("[data-act]")?.dataset.act;
     else RMV.pop = { pid, ms: [+m], x: 0, y: 0 };
     RMV.pop.x = Math.max(8, Math.min(innerWidth - 300, r.left)); RMV.pop.y = Math.min(innerHeight - 190, r.bottom + 4); render(); rmPopFocus(); return true; }
   if (RMV.pop || RMV.hpop) { RMV.pop = null; RMV.hpop = null; render(); }
-  if (a === "rm-new") return rmNew(), true;
+  if (a === "rm-new") return rmNewMenu(), true;
   const plan = rmCur(); if (!plan && !a) return false;
   if (a === "rm-copy") return rmNew(plan), true;
+  if (a === "rm-sync") return rmSync(plan), true;
   if (a === "rm-data") { RMV.data = !RMV.data; render(); return true; }
   if (a === "rm-load") { RMV.noLoad = !RMV.noLoad; render(); return true; }
   if (a === "rm-gantt") { RMV.gantt = !RMV.gantt; render(); return true; }
