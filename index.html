@@ -536,6 +536,14 @@ body.rmzooming,body.rmzooming *{cursor:grabbing!important;user-select:none} body
 .apm .apr{display:flex;align-items:center;gap:10px;cursor:pointer}.apm .apr input[type=checkbox]{width:16px;height:16px;margin:0 5px}.apm .apn{flex:1;display:flex;flex-direction:column}.apm .apn small{font-size:11px;color:#7b879a}
 .apm .apr input[type=date]{width:150px;height:28px;border:1px solid var(--frame);border-radius:3px;padding:0 6px;font:inherit;font-size:13px}
 .apm .apscope{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--frame)}.apm .apscope label{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}.apm .apscope small{color:#7b879a;margin-left:auto}
+.apm .aplist{max-height:300px;overflow:auto}.apm .apr.nw{animation:rmpop .18s ease-out}.apm .apr.out{opacity:0;transform:translateX(8px);transition:opacity .15s,transform .15s}
+.apm .apnm{height:24px;border:1px solid var(--frame);border-radius:3px;padding:0 6px;font:inherit;font-size:13px;width:200px}.apm .apx,.apm .apdel{width:24px;flex:none}
+.apm .apadd{margin:8px 0 0 30px;border:1px dashed var(--frame);background:none;border-radius:3px;padding:5px 12px;font:inherit;font-size:13px;color:#24486e;cursor:pointer;transition:background .15s,border-color .15s}.apm .apadd:hover{background:#eef3f9;border-color:#24486e}
+.apm .apsum{margin-right:auto;font-size:12px;color:#7b879a}
+.gxm .gxf{display:flex;align-items:center;gap:12px;margin:0 0 12px}.gxm .gxf>span{width:56px;font-size:12px;color:#5d6b7d;text-transform:uppercase;letter-spacing:.04em}
+.gxm .gxf>input{flex:1;height:30px;border:1px solid var(--frame);border-radius:3px;padding:0 9px;font:inherit;font-size:13px}.gxm .gxf em{font-style:normal;color:#7b879a;font-size:13px}
+.gxm .gxlogo{display:flex;align-items:center;gap:8px}.gxm .gxlogo img{width:44px;height:44px;object-fit:contain;background:#000;border-radius:3px;animation:rmpop .18s ease-out}.gxm .gxnone{font-size:13px;color:#9aa5b4}
+.gxm .gxr{display:flex;gap:18px;font-size:13px}.gxm .gxr label{display:flex;align-items:center;gap:6px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -2465,7 +2473,7 @@ function apUnits(scope){ const open = S.tree.filter(r => r.is_leaf && !r._del &&
   const units = [...by.values()].filter(x => scope === "all" ? !x.leaves.some(apStarted) : x.leaves.every(l => !asgOf(l)));
   const pf = byRole("priority"), opts = pf?.config?.options || []; const pri = x => { const vals = [x.u, ...x.leaves].map(r => pf && r.data?.[pf.id]).filter(Boolean).map(v => opts.indexOf(v)).filter(i => i >= 0); return vals.length ? Math.min(...vals) : opts.length; };
   const ord = new Map(S.tree.map((r, i) => [r.id, i])); return units.map(x => ({ ...x, pri: pri(x), hours: x.leaves.reduce((t, l) => t + (+l.estimate_h || 0), 0), o: ord.get(x.u.id) })).sort((a, b) => a.pri - b.pri || a.o - b.o); }
-function apRun(people, scope){ const step = S.step, up = h => Math.ceil((h - 1e-9) / step) * step; const units = apUnits(scope);
+function apRun(people, scope, adds = []){ const step = S.step, up = h => Math.ceil((h - 1e-9) / step) * step; const units = apUnits(scope);
   if (!units.length) return toast(scope === "all" ? "Nothing to plan: every open asset is already in progress" : "Nothing to plan: every open asset has a realizer", true);
   const inScope = new Set(units.flatMap(x => x.leaves.map(l => l.id))); const free = {}, placed = {};
   for (const p of people) free[p.id] = whOfDate(Date.parse(p.start + "T00:00:00Z"));
@@ -2477,7 +2485,7 @@ function apRun(people, scope){ const step = S.step, up = h => Math.ceil((h - 1e-
       segs.push({ t:"seg", record:l.id, start:st, end:en, hours:h, assignee:who, version: segVersion(l.id) });
       if (af) cells.push({ r: l, f: af, v: who }); if (lf && leadOf(who)) cells.push({ r: l, f: lf, v: leadOf(who) }); }
     free[who] = t; }
-  draftPush(); const ids = new Set(segs.map(o => o.record)); S.draft.ops = S.draft.ops.filter(o => !((o.t === "seg" || o.t === "unplan") && ids.has(o.record)));
+  draftPush(); if (adds.length) S.draft.ops.push(...adds.map(p => ({ t:"member", add:true, id:p.id, name:p.name, role:"artist" }))); const ids = new Set(segs.map(o => o.record)); S.draft.ops = S.draft.ops.filter(o => !((o.t === "seg" || o.t === "unplan") && ids.has(o.record)));
   const cops = cellOps(cells); S.draft.ops.push(...cops, ...segs); saveDraft(); rebuild(); render();
   const endAll = Math.max(...people.map(p => free[p.id])); const per = people.map(p => `${p.name} ${units.filter(x => segs.find(o => o.record === x.leaves[0].id)?.assignee === p.id).length}`).join(" · ");
   toast(`${units.length} assets planned for ${people.length} ${people.length > 1 ? "people" : "person"} (${per}) · the last one ends ${fmtWh(endAll, true)} — in the draft, press Apply to save`); }
@@ -2489,16 +2497,129 @@ function openAutoAssign(){ closeMenu(); closeModal(); const ms = (S.members || [
   v.innerHTML = `<form class="modal apm" style="width:560px"><div class="mhead"><span class="t">Auto-assign & plan</span><span class="sp"></span><button type="button" class="ib" data-x="cancel">✕</button></div>
     <div class="mbody"><div class="aphint">Every asset goes to one person, its stages one after another. The next asset goes to whoever frees up first, so everyone finishes at about the same time.</div>
       <div class="ohead"><span style="width:26px"></span><span style="flex:1">Who works</span><span style="width:150px">Starts</span></div>
-      ${ms.map(m => `<label class="orow apr"><input type="checkbox" name="p" value="${m.id}" ${m.access_role === "artist" ? "checked" : ""}><span class="apn">${esc(m.display_name)}<small>${esc(m.access_role)}</small></span><input type="date" name="d_${m.id}" value="${iso}"></label>`).join("")}
+      <div class="aplist">${ms.map(m => `<label class="orow apr"><input type="checkbox" name="p" value="${m.id}" ${m.access_role === "artist" ? "checked" : ""}><span class="apn">${esc(m.display_name)}<small>${esc(m.access_role)}</small></span><input type="date" name="d_${m.id}" value="${iso}"><span class="apx"></span></label>`).join("")}</div>
+      <button type="button" class="apadd" data-x="add">＋ Add realizer</button>
       <div class="apscope"><label><input type="radio" name="scope" value="free" checked> Assets with no realizer <small data-n="free">${info("free")}</small></label>
         <label><input type="radio" name="scope" value="all"> Everything not started yet — assign again <small data-n="all">${info("all")}</small></label></div>
       <div class="aphint sm">Assets already in progress or done stay as they are. Nothing is saved until you press Apply.</div></div>
-    <div class="mfoot"><button type="button" class="tbtn" data-x="cancel">Cancel</button><button class="tbtn pri" type="submit">Assign & plan</button></div></form>`;
-  const fm = v.querySelector("form");
-  fm.addEventListener("submit", e => { e.preventDefault(); const people = [...fm.querySelectorAll('input[name="p"]:checked')].map(c => ({ id: c.value, name: memberName(c.value), start: fm.elements["d_" + c.value].value || iso }));
-    if (!people.length) return toast("Pick at least one person", true); const scope = fm.elements.scope.value; closeModal(); apRun(people, scope); });
-  v.addEventListener("click", e => { if (e.target === v || e.target.dataset.x === "cancel") closeModal(); });
+    <div class="mfoot"><span class="apsum"></span><button type="button" class="tbtn" data-x="cancel">Cancel</button><button class="tbtn pri" type="submit">Assign & plan</button></div></form>`;
+  const fm = v.querySelector("form"), list = fm.querySelector(".aplist");
+  const sum = () => { const n = fm.querySelectorAll('input[name="p"]:checked').length; fm.querySelector(".apsum").textContent = n ? `${n} ${n > 1 ? "people" : "person"}` : "nobody picked"; };
+  const addRow = () => { const id = uid(), k = ms.length + fm.querySelectorAll(".apr.nw").length + 1, row = document.createElement("label"); row.className = "orow apr nw";
+    row.innerHTML = `<input type="checkbox" name="p" value="${id}" checked><span class="apn"><input type="text" class="apnm" name="n_${id}" value="Realizer ${k}" autocomplete="off"><small>new · artist · added to People on Apply</small></span><input type="date" name="d_${id}" value="${iso}"><button type="button" class="ib apdel" data-x="del" title="Remove">✕</button>`;
+    list.appendChild(row); const nm = row.querySelector(".apnm"); nm.focus(); nm.select(); list.scrollTop = list.scrollHeight; sum(); };
+  fm.addEventListener("change", sum); sum();
+  fm.addEventListener("submit", e => { e.preventDefault(); const adds = [];
+    const people = [...fm.querySelectorAll('input[name="p"]:checked')].map(c => { const nw = fm.elements["n_" + c.value]; const p = { id: c.value, name: nw ? (nw.value.trim() || "Realizer") : memberName(c.value), start: fm.elements["d_" + c.value].value || iso }; if (nw) adds.push(p); return p; });
+    if (!people.length) return toast("Pick at least one person", true); const scope = fm.elements.scope.value; closeModal(); apRun(people, scope, adds); });
+  v.addEventListener("click", e => { const x = e.target.closest("[data-x]")?.dataset.x; if (e.target === v || x === "cancel") return closeModal();
+    if (x === "add") return addRow();
+    if (x === "del") { e.preventDefault(); const row = e.target.closest(".apr"); row.classList.add("out"); setTimeout(() => { row.remove(); sum(); }, 160); } });
   v.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Escape") closeModal(); }); }
+/* Export the Gantt as the studio's Planning Template (.xlsx): black title bar with a logo, assets grouped by person,
+   a day grid where every stage paints its days (S1, S2…) and review gaps show as R. Built with ExcelJS. */
+const GX = { stage: ["8B9BB4", "3D86C6", "17B3B0", "6A4EA3", "E07B39", "5FA35A"], rev: "FFD97A", today: "3D86C6", line: "6A4EA3", late: "C0392B" };
+const gxKey = k => `pmkit.gx.${k}.${S.project?.id}`;
+const gxGet = k => { try { return localStorage.getItem(gxKey(k)); } catch (_) { return null; } };
+const gxSet = (k, v) => { try { v == null ? localStorage.removeItem(gxKey(k)) : localStorage.setItem(gxKey(k), v); } catch (_) {} };
+function gxData(){ const st = byRole("status"), pf = byRole("priority"), dl = deadlineField(); const by = new Map();
+  for (const l of S.tree) { if (!l.is_leaf || l._del) continue; const u = apUnitOf(l); if (!by.has(u.id)) by.set(u.id, { u, leaves: [] }); by.get(u.id).leaves.push(l); }
+  const ord = new Map(S.tree.map((r, i) => [r.id, i])); const units = [...by.values()].sort((a, b) => ord.get(a.u.id) - ord.get(b.u.id));
+  for (const x of units) { const segs = x.leaves.map(l => S.segEff[l.id]).filter(Boolean);
+    x.who = segs.find(g => g.assignee)?.assignee || x.leaves.map(asgOf).find(Boolean) || asgOf(x.u) || null;
+    x.start = segs.length ? Math.min(...segs.map(g => g.start)) : null; x.end = segs.length ? Math.max(...segs.map(g => g.end)) : null;
+    x.est = x.leaves.reduce((t, l) => t + (+l.estimate_h || 0), 0) / HPD; x.fact = x.leaves.reduce((t, l) => t + (+l.spent_h || 0), 0) / HPD;
+    const open = x.leaves.find(l => !isDone(l)); x.status = (st && x.u.data?.[st.id]) || (st && (open || x.leaves[x.leaves.length - 1])?.data?.[st.id]) || "";
+    x.pri = (pf && (x.u.data?.[pf.id] || x.leaves.map(l => l.data?.[pf.id]).find(Boolean))) || ""; x.done = x.leaves.every(isDone);
+    const due = dl && x.u.data?.[dl.id]; x.late = !x.done && x.end != null && (isoOfWh(x.end, true).slice(0, 10) < new Date().toISOString().slice(0, 10) || (due && isoOfWh(x.end, true).slice(0, 10) > due)); }
+  const groups = new Map(); for (const x of units) { const k = x.end == null && !x.who ? "" : x.who || ""; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+  const people = [...groups.keys()].filter(k => k).sort((a, b) => Math.min(...groups.get(a).map(x => x.start ?? 1e12)) - Math.min(...groups.get(b).map(x => x.start ?? 1e12)) || memberName(a).localeCompare(memberName(b)));
+  const marks = dl ? S.tree.filter(r => !r._del && !r.is_leaf && r.data?.[dl.id] && !by.has(r.id)).map(r => ({ day: r.data[dl.id], name: r.title || "", late: units.filter(x => isUnder(x.u, r.id) && x.late).length })) : [];
+  return { people, groups, units, marks }; }
+async function gxBuild({ title, names, logo }){ const X = await rmLoadXl(); const { people, groups, units, marks } = gxData();
+  const planned = units.filter(x => x.start != null); if (!units.length) throw new Error("Nothing to export: the tracker has no assets");
+  const iso = d => new Date(d).toISOString().slice(0, 10); const dayMs = s => Date.parse(s + "T00:00:00Z");
+  const t0 = planned.length ? dayMs(isoOfWh(Math.min(...planned.map(x => x.start))).slice(0, 10)) : dayMs(new Date().toISOString().slice(0, 10));
+  const first = t0 - (((new Date(t0).getUTCDay() + 6) % 7)) * DAY; const t1 = planned.length ? dayMs(isoOfWh(Math.max(...planned.map(x => x.end)), true).slice(0, 10)) + 7 * DAY : first + 34 * DAY;
+  const days = []; for (let t = first; t <= t1; t += DAY) days.push({ t, iso: iso(t), work: whOfDate(t + DAY) - whOfDate(t) > 0 && new Date(t).getUTCDay() % 6 !== 0, s: whOfDate(t) });
+  const todayIso = new Date().toISOString().slice(0, 10), C0 = 8; const col = i => C0 + i;
+  const wb = new X.Workbook(); wb.creator = "PM-Kit"; const ws = wb.addWorksheet("Gantt", { views: [{ state: "frozen", xSplit: 7, ySplit: 7, showGridLines: false }],
+    pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+  const argb = h => ({ argb: "FF" + h }); const fill = h => ({ type: "pattern", pattern: "solid", fgColor: argb(h) });
+  const font = (h, o = {}) => ({ name: "Calibri", size: 10, color: argb(h), ...o }); const thin = h => ({ style: "thin", color: argb(h) }), hair = h => ({ style: "hair", color: argb(h) }), med = h => ({ style: "medium", color: argb(h) });
+  const W = [34, 9, 12, 10, 9, 11, 11]; W.forEach((w, i) => ws.getColumn(i + 1).width = w); days.forEach((d, i) => ws.getColumn(col(i)).width = 3.43);
+  const last = col(days.length - 1);
+  // title bar
+  ws.getRow(1).height = 60.75; for (let c = 1; c <= last; c++) ws.getCell(1, c).fill = fill("000000"); ws.mergeCells(1, 1, 1, 6);
+  Object.assign(ws.getCell(1, 1), { value: title, font: { name: "Inter", size: 24, bold: true, color: argb("FFFFFF") }, alignment: { horizontal: "center", vertical: "middle" } });
+  if (logo) { const m = /^data:image\/(png|jpe?g|gif);base64,(.*)$/.exec(logo); if (m) { const img = wb.addImage({ base64: m[2], extension: m[1] === "jpg" ? "jpeg" : m[1] }); ws.addImage(img, { tl: { col: 6.05, row: 0.04 }, ext: { width: 76, height: 76 } }); } }
+  ws.getRow(2).height = 15; ws.getRow(3).height = 18;
+  // milestones
+  ws.getRow(4).height = 18; Object.assign(ws.getCell(4, 1), { value: "Milestones", font: font("6A4EA3", { bold: true }) });
+  for (let i = 0; i < days.length; i++) ws.getCell(4, col(i)).fill = fill("EEE9F7");
+  const markCol = {}; for (const mk of marks) { const i = days.findIndex(d => d.iso === mk.day); if (i < 0) continue; markCol[col(i)] = true;
+    Object.assign(ws.getCell(4, col(i)), { value: `▶ ${mk.name} · due ${mk.day.slice(8, 10)}.${mk.day.slice(5, 7)}${mk.late ? ` · ${mk.late} late` : ""}`, font: font(GX.late, { bold: true, size: 9 }) }); }
+  // header
+  const hd = ["Summary", "Priority", "Status", "Estimated, days", "Fact, days", "Start date", "End date"];
+  ws.getRow(5).height = 18; ws.getRow(6).height = 15.95; ws.getRow(7).height = 12.95;
+  hd.forEach((h, i) => { ws.mergeCells(5, i + 1, 7, i + 1); Object.assign(ws.getCell(5, i + 1), { value: h, fill: fill("24486E"), font: font("FFFFFF", { bold: true }), alignment: { horizontal: "center", vertical: "middle", wrapText: true }, border: { right: thin("2E5880"), bottom: thin("2E5880") } }); });
+  const MON = ["January","February","March","April","May","June","July","August","September","October","November","December"], DOW = ["Su","Mo","Tu","We","Th","Fr","Sa"];
+  for (let i = 0; i < days.length;) { const m = new Date(days[i].t).getUTCMonth(); let j = i; while (j + 1 < days.length && new Date(days[j + 1].t).getUTCMonth() === m) j++;
+    if (j > i) ws.mergeCells(5, col(i), 5, col(j)); Object.assign(ws.getCell(5, col(i)), { value: `${MON[m]} ${new Date(days[i].t).getUTCFullYear()}`, fill: fill("17324D"), font: font("FFFFFF", { bold: true }), alignment: { vertical: "middle", indent: 1 }, border: { left: med("FFFFFF") } }); i = j + 1; }
+  days.forEach((d, i) => { const dt = new Date(d.t), today = d.iso === todayIso, bg = today ? GX.today : d.work ? "24486E" : "557599", bg2 = today ? GX.today : d.work ? "2E5880" : "557599";
+    const bd = today ? { left: med(GX.today), right: med(GX.today) } : {};
+    Object.assign(ws.getCell(6, col(i)), { value: dt.getUTCDate(), fill: fill(bg), font: font(d.work || today ? "FFFFFF" : "C6D3E2", { bold: true, size: 9 }), alignment: { horizontal: "center", vertical: "middle" }, border: bd });
+    Object.assign(ws.getCell(7, col(i)), { value: today ? "today" : DOW[dt.getUTCDay()], fill: fill(bg2), font: font(today ? "FFFFFF" : d.work ? "B9CCE0" : "C6D3E2", { size: 7, bold: today }), alignment: { horizontal: "center", vertical: "middle" }, border: bd }); });
+  // body
+  let r = 8; const used = new Set(); const nm = (id, k) => names === "real" ? (memberName(id) || "Artist " + k) : "Artist " + k;
+  const gridBorder = (i, base, today) => ({ ...base, ...(i === 0 ? { left: med(GX.line) } : markCol[col(i)] ? { left: med(GX.late) } : {}), ...(today ? { left: med(GX.today), right: med(GX.today) } : {}) });
+  const groupRow = (label, list) => { const row = ws.getRow(r); row.height = 20.1; const end = list.filter(x => x.end != null);
+    const vals = [label, null, `${list.length} task${list.length === 1 ? "" : "s"}`, +list.reduce((t, x) => t + x.est, 0).toFixed(2), +list.reduce((t, x) => t + x.fact, 0).toFixed(2), null, end.length ? new Date(dayMs(isoOfWh(Math.max(...end.map(x => x.end)), true).slice(0, 10))) : null];
+    vals.forEach((v, i) => Object.assign(ws.getCell(r, i + 1), { value: v, fill: fill("E9EFF6"), font: i === 0 ? font("17324D", { bold: true, size: 11 }) : i === 2 ? font("6B7889") : font("17324D", { bold: true }), alignment: { horizontal: i === 0 ? "left" : i === 2 ? "center" : "right", vertical: "middle" }, border: { bottom: thin("C9D6E8") }, ...(i === 6 ? { numFmt: "dd.mm.yyyy" } : {}) }));
+    days.forEach((d, i) => Object.assign(ws.getCell(r, col(i)), { fill: fill(d.work ? "D5DFEC" : "E4E9F0"), border: gridBorder(i, { right: hair("C9D6E8"), bottom: thin("C9D6E8") }, d.iso === todayIso) })); r++; };
+  const assetRow = x => { const row = ws.getRow(r); row.height = 18; const bl = x.start == null && !x.who, grey = "9AA5B4";
+    const sc = /review/i.test(x.status) ? "B26A00" : /progress/i.test(x.status) ? "1F6FB2" : /done|approved|complete|final/i.test(x.status) ? "2E8B57" : "17324D";
+    const pc = /^p0|critical|blocker|highest/i.test(x.pri) ? GX.late : /^p1|high/i.test(x.pri) ? "17324D" : "6B7889";
+    const vals = [x.u.title || "", x.pri || null, x.status || null, +x.est.toFixed(2), +x.fact.toFixed(2), x.start != null ? new Date(dayMs(isoOfWh(x.start).slice(0, 10))) : null, x.end != null ? new Date(dayMs(isoOfWh(x.end, true).slice(0, 10))) : null];
+    vals.forEach((v, i) => { const f = bl ? font(grey, { italic: i === 0 || i === 2 }) : i === 1 ? font(pc, { bold: /^p[01]|high|critical/i.test(x.pri) }) : i === 2 ? font(sc, { bold: true }) : i === 6 && x.late ? font(GX.late, { bold: true }) : font("23303F");
+      Object.assign(ws.getCell(r, i + 1), { value: v, font: f, alignment: { horizontal: i === 0 ? "left" : i === 1 ? "center" : i === 2 ? "left" : "right", vertical: "middle", indent: i === 0 ? 2 : 0 }, border: { right: hair("E3E8EF"), bottom: thin("E3E8EF") }, ...(i >= 5 ? { numFmt: "dd.mm.yyyy" } : {}) }); });
+    // which stage or review covers each day
+    const paint = new Array(days.length).fill(null);
+    x.leaves.forEach((l, k) => { const g = S.segEff[l.id]; if (!g) return; const cls = k % GX.stage.length; used.add(cls); let firstDay = true;
+      days.forEach((d, i) => { if (!d.work) return; if (g.start < d.s + HPD && g.end > d.s) { paint[i] = { c: GX.stage[cls], t: firstDay ? "S" + (k + 1) : "", w: true }; firstDay = false; } });
+      const gap = S.gapOf[l.id]?.hours || 0; if (gap > 0) days.forEach((d, i) => { if (d.work && g.end < d.s + HPD && g.end + gap > d.s && !paint[i]) { paint[i] = { c: GX.rev, t: "R", w: false }; used.add("R"); } }); });
+    days.forEach((d, i) => { const p = paint[i], today = d.iso === todayIso, c = ws.getCell(r, col(i));
+      if (p) Object.assign(c, { value: p.t || null, fill: fill(p.c), font: font(p.w ? "FFFFFF" : "17324D", { bold: true, size: 8 }), alignment: { horizontal: p.w ? "left" : "center", vertical: "middle" }, border: gridBorder(i, { right: thin(p.c), bottom: thin("E3E8EF") }, today) });
+      else Object.assign(c, { ...(d.work ? {} : { fill: fill("F2F4F7") }), border: gridBorder(i, { right: hair("E3E8EF"), bottom: thin("E3E8EF") }, today) }); });
+    r++; };
+  people.forEach((id, k) => { groupRow(nm(id, k + 1), groups.get(id)); groups.get(id).forEach(assetRow); });
+  if (groups.has("")) { groupRow("— unassigned —", groups.get("")); groups.get("").forEach(assetRow); }
+  // legend
+  r += 2; Object.assign(ws.getCell(r, 7), { value: "Legend", font: font("17324D", { size: 11 }), alignment: { horizontal: "right", vertical: "middle" } }); let c = C0;
+  for (const k of [...used].filter(k => k !== "R").sort((a, b) => a - b)) { Object.assign(ws.getCell(r, c), { value: "S" + (k + 1), fill: fill(GX.stage[k]), font: font("FFFFFF", { bold: true, size: 8 }), alignment: { horizontal: "center" } }); Object.assign(ws.getCell(r, c + 1), { value: "Stage " + (k + 1), font: font("23303F", { size: 9 }) }); c += 7; }
+  if (used.has("R")) { Object.assign(ws.getCell(r, c), { value: "R", fill: fill(GX.rev), font: font("17324D", { bold: true, size: 8 }), alignment: { horizontal: "center" } }); Object.assign(ws.getCell(r, c + 1), { value: "Review", font: font("23303F", { size: 9 }) }); }
+  ws.pageSetup.printArea = `A1:${ws.getColumn(last).letter}${r}`;
+  return { buf: await wb.xlsx.writeBuffer(), n: units.length, p: people.length }; }
+function openGanttExport(){ closeMenu(); closeModal(); const v = document.createElement("div"); v.className = "veil"; document.body.appendChild(v);
+  let logo = gxGet("logo"); const title = gxGet("title") || "PLANNING TEMPLATE", names = gxGet("names") || "artist";
+  const file = rmSafe(`${S.project?.name || "Project"} - Planning ${new Date().toISOString().slice(0, 10)}`);
+  const paint = () => { v.querySelector(".gxlogo").innerHTML = logo ? `<img src="${logo}" alt=""><button type="button" class="tbtn" data-x="pick">Change…</button><button type="button" class="tbtn" data-x="nologo">Remove</button>` : `<span class="gxnone">No logo</span><button type="button" class="tbtn" data-x="pick">Choose image…</button>`; };
+  v.innerHTML = `<form class="modal gxm" style="width:520px"><div class="mhead"><span class="t">Export — Planning Template</span><span class="sp"></span><button type="button" class="ib" data-x="cancel">✕</button></div>
+    <div class="mbody"><div class="aphint">Excel in the studio's planning layout: assets grouped by person, days painted by stage, review gaps as R. Ready to send to the client.</div>
+      <div class="gxf"><span>Title</span><input name="title" value="${esc(title)}" autocomplete="off"></div>
+      <div class="gxf"><span>Logo</span><div class="gxlogo"></div><input type="file" accept="image/png,image/jpeg" hidden></div>
+      <div class="gxf"><span>People</span><div class="gxr"><label><input type="radio" name="names" value="artist" ${names !== "real" ? "checked" : ""}> Artist 1, Artist 2…</label><label><input type="radio" name="names" value="real" ${names === "real" ? "checked" : ""}> Real names</label></div></div>
+      <div class="gxf"><span>File</span><input name="file" value="${esc(file)}" autocomplete="off"><em>.xlsx</em></div>
+      <div class="aphint sm">The logo and title are remembered for this project in this browser.</div></div>
+    <div class="mfoot"><button type="button" class="tbtn" data-x="cancel">Cancel</button><button class="tbtn pri" type="submit">Export Excel</button></div></form>`;
+  paint(); const fm = v.querySelector("form"), fi = fm.querySelector('input[type="file"]');
+  fi.addEventListener("change", () => { const f = fi.files[0]; if (!f) return; if (f.size > 400 * 1024) return toast("Pick an image under 400 KB", true); const rd = new FileReader(); rd.onload = () => { logo = rd.result; paint(); }; rd.readAsDataURL(f); });
+  v.addEventListener("click", e => { const x = e.target.closest("[data-x]")?.dataset.x; if (e.target === v || x === "cancel") return closeModal(); if (x === "pick") return fi.click(); if (x === "nologo") { logo = null; paint(); } });
+  v.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Escape") closeModal(); });
+  fm.addEventListener("submit", async e => { e.preventDefault(); const t = fm.elements.title.value.trim() || "PLANNING TEMPLATE", nmode = fm.elements.names.value, fn = rmSafe(fm.elements.file.value) || file;
+    gxSet("title", t); gxSet("names", nmode); gxSet("logo", logo); const btn = fm.querySelector('button[type="submit"]'); btn.disabled = true; btn.textContent = "Building…";
+    try { const { buf, n, p } = await gxBuild({ title: t, names: nmode, logo }); window.__gxXlsx = buf; rmFile(fn + ".xlsx", new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })); closeModal(); toast(`Excel ready: ${n} assets, ${p} ${p === 1 ? "person" : "people"}`); }
+    catch (err) { btn.disabled = false; btn.textContent = "Export Excel"; toast(err.message || String(err), true); } }); }
 function autoplan(all){ const now = todayWh(), step = S.step; const up = h => Math.ceil((h - 1e-9) / step) * step;
   const todo = S.tree.filter(r => r.is_leaf && !isDone(r) && +r.estimate_h > 0 && (all || !S.segEff[r.id])); if (!todo.length) return toast(all ? "No open work to plan" : "Everything open is already on the plan");
   const inTodo = new Set(todo.map(r => r.id)); const placed = {}, free = {};
@@ -2631,7 +2752,7 @@ function sheetGantt(){
     body += `<div class="gr d${Math.min(r.depth, 3)}"><div class="gname" style="padding-left:${8 + r.depth * 16}px"><button class="caret ${kids.has(r.id) ? "" : "leaf"}" data-act="toggle" data-id="${r.id}">${S.collapsed.has(r.id) ? "▸" : "▾"}</button><span class="ttl" title="${esc(r.level || "")}">${esc(r.title || "")}</span></div><div class="gtrack" style="width:${V.width}px">${weHtml}${bar}</div></div>`; }
   const open = S.tree.filter(r => r.is_leaf && !isDone(r) && +r.estimate_h > 0); const planned = open.filter(r => S.segEff[r.id]).length; const nConf = Object.keys(conf).length;
   const first = Object.entries(conf)[0];
-  return `<div class="tb">${draftBar()}<button class="tbtn" data-act="autoplan">⚡ Autoplan ▾</button><span class="tsep"></span>
+  return `<div class="tb">${draftBar()}<button class="tbtn" data-act="autoplan">⚡ Autoplan ▾</button><button class="tbtn" data-act="gexport" title="Export the Gantt for the client">⤓ Export ▾</button><span class="tsep"></span>
       <span class="kick">Step</span><select id="step" class="stepsel">${STEPS.map(([h, n]) => `<option value="${h}" ${S.step === h ? "selected" : ""}>${n}</option>`).join("")}</select>
       <span class="sp"></span>${nConf ? `<span class="tag bad">⚠ ${nConf} conflict${nConf > 1 ? "s" : ""}</span>` : planned ? `<span class="tag ok">No conflicts</span>` : ""}</div>
     <div class="cb"><div class="ref">${nConf ? "First conflict" : "How it works"}</div><input readonly value="${nConf ? esc(S.row[first[0]]?.title + ": " + first[1][0] + ". Right-click the bar to fix it, or use Autoplan.") : "Drag a stage to move it alone; drag the bar of an asset or batch to move everything inside. Nothing moves by itself: when an estimate or a person changes, the bar is marked and you decide."}">
@@ -2721,6 +2842,7 @@ $app.addEventListener("click", async e => {
     if (a === "apply") return applyDraft();
     if (a === "discard") return discardDraft();
     if (a === "changes") return toggleChanges();
+    if (a === "gexport") { const box = b.getBoundingClientRect(); return openMenu(box.left, box.bottom + 2, [{ head:"Export the Gantt" }, { label:"Excel — Planning Template…", hint:"grouped by person, for the client", run: () => openGanttExport() }]); }
     if (a === "autoplan") { const box = b.getBoundingClientRect(); return openMenu(box.left, box.bottom + 2, [{ head:"Step: " + STEPS.find(x => x[0] === S.step)[1] }, { label:"Auto-assign & plan…", hint:"split the assets between people", run: () => openAutoAssign() }, "-", { label:"Place unplanned work after what is planned", run: () => autoplan(false) }, { label:"Replan all open work from today", run: () => autoplan(true) },
       "-", { label:"Remove everything from the plan", danger:true, run: () => commitPlanOps(Object.keys(S.segEff).map(id => ({ t:"unplan", record:id, version: segVersion(id) })), "Plan cleared") }]); }
     if (a === "cols") { const box = b.getBoundingClientRect(); return openColumns(box.right - 250, box.bottom + 2); }
