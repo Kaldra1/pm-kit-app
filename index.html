@@ -365,7 +365,8 @@ table.plain{border-collapse:collapse;width:100%}
 .rmv .settings{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:flex-end;padding:10px 14px;background:var(--strip);border-bottom:1px solid var(--frame)}
 .rmv .field{display:flex;flex-direction:column;gap:3px} .rmv .field label{font:500 10px var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .rmv .field input,.rmv .field select{height:30px;border:1px solid var(--hair2);padding:0 8px;background:#fff;border-radius:0;font:inherit}
-.rmv .field input[type=number]{width:90px} .rmtrk{font-size:12px;color:#5d6b7d;white-space:nowrap}
+.rmv .field input[type=number]{width:90px} .rmpsin{font:inherit;font-size:12px;border:1px solid transparent;background:transparent;padding:1px 2px;width:118px}.rmpsin:hover,.rmpsin:focus{border-color:#c8d2df;background:#fff}.rmpsin.own{color:#1d5fa8;font-weight:600}
+.rmtrk{font-size:12px;color:#5d6b7d;white-space:nowrap}
 .rmcnt{display:flex;gap:4px} .rmcnt input:last-child{width:130px!important}
 .rmv .seg{display:inline-flex;border:1px solid var(--hair2);background:#fff;margin-left:auto} .rmv .seg button{border:0;background:#fff;padding:6px 12px;font:600 12.5px var(--fb);cursor:pointer}
 .rmv .seg button+button{border-left:1px solid var(--hair2)} .rmv .seg button[aria-pressed="true"]{background:var(--head);color:#fff}
@@ -854,6 +855,8 @@ RM.monthRange = (start, m) => { const k = start + "|" + m + "|" + RM.cal.key; if
 /* share of a weekday a person really works in month m: (their days that month) / (Mon–Fri of the month) */
 RM.effFn = D => { const c = {}; return (pid, k, m) => { const key = pid + "|" + k + "|" + m; if (c[key] != null) return c[key]; const mk = RM.mkey(D.start, m);
   const own = D.avail?.[pid]?.[k]?.[mk]; const wd = RM.wdOf(D, mk); return c[key] = own != null && own !== "" ? Math.max(0, Math.min(1, +own / Math.max(1, wd))) : 1; }; }; // working days we look ahead (≈ 12 years)
+/* a person's own start date in a part (Team by person): they get no work before it; 0 = from the plan start */
+RM.pst = (D, pid, k) => { const v = D.pstart?.[pid]?.[k]; if (!v || !D.start) return 0; const d = RM.dayOf(D.start, v); return isFinite(d) && d > 0 ? d : 0; };
 RM.defaults = () => ({
   start: null, deadline: null, contract: null, mode: "timeline", risk: null, withRisk: false,
   parts: [
@@ -901,6 +904,8 @@ RM.schedule = (D, opt = {}) => { RM.useCal(D);
     const arr = team[p.id] || []; let most = opt.free === p.id ? Infinity : Math.min(arr.length ? Math.max(...arr.map(v => v == null || v === "" ? Infinity : +v)) : Infinity, mx[p.id] == null || mx[p.id] === "" ? Infinity : +mx[p.id]) + (extra[p.id] || 0);
     most = Math.min(most, lim[p.id] ?? Infinity);
     const P = people[p.id] = []; wait[p.id] = 0;
+    /* people with their own start date are on the team from that date: they get work as soon as they come, nobody waits for someone else instead */
+    for (const k of Object.keys(D.pstart?.[p.id] || {}).map(Number).filter(k => k < most && k < 500).sort((x, y) => x - y)) while (P.length <= k) P.push({ k: P.length, free: 0, first: Infinity, last: 0, busy: 0, r: 0, items: [], iv: [] });
     /* a part may be told to start not before a day (the whole block moved on the Gantt) */
     const nb = D.nb?.[p.id] != null && !opt.auto ? +D.nb[p.id] : 0;
     const q = (D.assets || []).map((a, i) => { const work = RM.dur(D, a, p); let earliest = nb, minEnd = 0;
@@ -919,7 +924,7 @@ RM.schedule = (D, opt = {}) => { RM.useCal(D);
       let best = null;
       const tryK = k => { let s, e, r; if (who != null && k !== who) return;
         if (pin != null) { s = pin; if (rate(k, s) <= 0 || ef(k, s) <= 0) return; r = rate(k, s); e = fin(k, r, s, work); if (!isFinite(e) || overlap(k, s, e)) return; }
-        else { s = earliest; for (let g = 0; g < 400; g++) { let h = 0; while ((rate(k, s) <= 0 || ef(k, s) <= 0) && h++ < RM.H) s = Math.floor(s) + 1; if (h >= RM.H) return;
+        else { s = Math.max(earliest, RM.pst(D, p.id, k)); for (let g = 0; g < 400; g++) { let h = 0; while ((rate(k, s) <= 0 || ef(k, s) <= 0) && h++ < RM.H) s = Math.floor(s) + 1; if (h >= RM.H) return;
             r = rate(k, s); e = fin(k, r, s, work); if (!isFinite(e)) return; for (let t = 0; t < 3 && e < minEnd - 1e-6; t++) { s += minEnd - e; e = fin(k, r, s, work); }
             const o = overlap(k, s, e); if (!o) break; s = o[1]; } }
         if (!best || e < best.e - 1e-9) best = { k, s, e, r }; };
@@ -1240,7 +1245,7 @@ function rmDataPanel(plan, D, C, full){ const tab = RMV.tab; const Sx = C.S; con
     for (const p of Sx.parts) { const P = Sx.people[p.id] || []; if (!P.length) continue; const c = rmPal(pidx[p.id]).solid;
       body += `<tr class="rmpgrp"><td colspan="${lead + months}"><i class="rmdot" style="background:${c}"></i> ${esc(p.name)} <small>${P.length} ${P.length > 1 ? "people" : "person"} · ${md(sum(pm[p.id].flatMap(a => a)))} man-days on the project · estimated ${md(est[p.id])}</small></td><td class="rmtot" title="Man-days of ${esc(p.name)} on the project">${md(sum(pm[p.id].flatMap(a => a)))}</td><td class="rmest" title="${(D.assets || []).length} assets × ${rmDays(p.days)} d">${md(est[p.id])}</td></tr>`;
       P.forEach((x, n) => { const av = D.avail?.[p.id]?.[x.k] || {}; const edited = Object.keys(av).length > 0; const row = pm[p.id][n];
-        body += `<tr><td class="rmpn">${esc(p.name)} #${x.k + 1}${edited ? ` <button class="ico rmback" data-rmavreset="${p.id}|${x.k}" title="Back to plan: drop the days you typed for this person">↺</button>` : ""}</td><td class="r">${rmPpl(x.r * 8)} h</td><td class="l">${rmFmt(RM.dateOf(D.start, x.first))}</td><td class="l">${rmFmt(RM.dateOf(D.start, Math.max(x.first, x.last - 0.01)))}</td>${keys.map((k, m) => { const own = av[k] != null; const v = own ? av[k] : Math.round(row[m] / (x.r || 1));
+        body += `<tr><td class="rmpn">${esc(p.name)} #${x.k + 1}${edited ? ` <button class="ico rmback" data-rmavreset="${p.id}|${x.k}" title="Back to plan: drop the days you typed for this person">↺</button>` : ""}</td><td class="r">${rmPpl(x.r * 8)} h</td><td class="l"><input type="date" class="rmpsin ${D.pstart?.[p.id]?.[x.k] ? "own" : ""}" data-rmps="${p.id}|${x.k}" value="${esc(D.pstart?.[p.id]?.[x.k] || RM.iso(RM.dateOf(D.start, x.first)))}" title="${esc(`${p.name} #${x.k + 1} starts not before this date — no work for them earlier.\n${D.pstart?.[p.id]?.[x.k] ? "Set by you · clear the field to go back to the plan start" : "Now: as planned"}`)}"></td><td class="l">${rmFmt(RM.dateOf(D.start, Math.max(x.first, x.last - 0.01)))}</td>${keys.map((k, m) => { const own = av[k] != null; const v = own ? av[k] : Math.round(row[m] / (x.r || 1));
           return `<td><input class="in num ${own ? "own" : "carry"}" type="number" min="0" max="31" step="1" data-rmav="${p.id}|${x.k}|${k}" value="${own ? av[k] : ""}" placeholder="${v >= 1 ? v : ""}" title="${esc(`${p.name} #${x.k + 1} · ${k}\n${own ? "Typed by you: " + av[k] + " days — the plan follows" : "As planned: " + (v || 0) + " working days"}\nType the days this person works this month · 0 = not on the project`)}"></td>`; }).join("")}<td class="rmtot">${md(sum(row))}</td><td class="rmest"></td></tr>`; }); }
     body += `<tr class="rmpgrp"><td colspan="${lead + months + 2}">Other roles <small>not in the pipeline — typed by hand, counted in the total</small></td></tr>`;
     (D.other || []).forEach((o, n) => { body += `<tr><td class="rmpn"><input class="in" data-rmo="${o.id}|name" value="${esc(o.name)}" placeholder="Role"> <button class="ico del" data-rmodel="${o.id}" title="Remove the role">✕</button></td><td><select data-rmo="${o.id}|hours"><option value="8" ${+o.hours !== 4 ? "selected" : ""}>8 h</option><option value="4" ${+o.hours === 4 ? "selected" : ""}>4 h</option></select></td><td></td><td></td>${keys.map(k => `<td><input class="in num own" type="number" min="0" max="31" step="0.5" data-rmo="${o.id}|${k}" value="${o.days?.[k] ?? ""}" placeholder="—"></td>`).join("")}<td class="rmtot">${md(sum(om[n]))}</td><td class="rmest"></td></tr>`; });
@@ -1505,6 +1510,8 @@ function rmChange(el){ if (el.dataset?.rmstin != null || el.dataset?.rmdin != nu
       raw === "" ? "No limit from this month" : "Team limit changed"); return true; }
   if (el.dataset.rmholadd != null) { const v = el.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return true; const w = new Date(RM.parse(v)).getUTCDay(); if (!w || w === 6) { toast("That is a weekend already", true); return true; }
     rmEdit(d => { const h = RM.holidays(d).slice(); if (!h.includes(v)) h.push(v); h.sort(); d.holidays = h; }, `${rmFmt(RM.parse(v))} — a day off`); return true; }
+  if (el.dataset.rmps) { const [pid, k] = el.dataset.rmps.split("|"); const v = String(el.value || "").trim();
+    rmEdit(d => { d.pstart = d.pstart || {}; d.pstart[pid] = d.pstart[pid] || {}; if (v) d.pstart[pid][k] = v; else delete d.pstart[pid][k]; }, v ? `#${+k + 1} starts ${rmFmt(RM.parse(v))}` : `#${+k + 1}: from the plan start`); return true; }
   if (el.dataset.rmav) { const [pid, k, key] = el.dataset.rmav.split("|"); const v = String(el.value).trim().replace(",", "."); rmEdit(d => { d.avail = d.avail || {}; d.avail[pid] = d.avail[pid] || {}; const a = d.avail[pid][k] = d.avail[pid][k] || {}; a[key] = v === "" ? 0 : Math.max(0, Math.min(31, Math.round(+v || 0))); }, v === "" || +v === 0 ? `${key}: not on the project` : `${key}: ${v} days`); return true; }
   if (el.dataset.rmo) { const [id, f] = el.dataset.rmo.split("|"); const v = String(el.value).trim().replace(",", "."); rmEdit(d => { const o = (d.other || []).find(x => x.id === id); if (!o) return; if (f === "name") o.name = v || o.name; else if (f === "hours") o.hours = +v || 8; else { o.days = o.days || {}; if (v === "") delete o.days[f]; else o.days[f] = Math.max(0, Math.min(31, +v || 0)); } }); return true; }
   if (el.dataset.rmmax) { const id = el.dataset.rmmax; const raw = String(el.value).trim().replace(",", "."); rmEdit(d => { d.max = d.max || {}; if (raw === "") delete d.max[id]; else d.max[id] = Math.max(0, +raw || 0); }, raw === "" ? "Max: no limit" : "Max people set"); return true; }
